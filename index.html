@@ -1023,6 +1023,23 @@ td.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-s
   // atualiza horários e prazos da tela de monitoramento mesmo sem novas gravações
   setInterval(() => { if (state.view === "monitor" && state.loaded && !document.activeElement?.matches?.("input, textarea, select")) render(); }, 30000);
 
+  const MAX_PERG = 3;
+  // resposta às perguntas do Claude: precisa ser descritiva (não vale só sim/não)
+  function respostaFraca(r) {
+    const t = String(r || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
+    if (!t) return "vazia";
+    if (/^((sim|nao|s|n|ok|yes|no|talvez|nenhum|nenhuma)\s*)+$/.test(t)) return "sim/não";
+    if (t.split(/\s+/).length < 3) return "curta";
+    return "";
+  }
+  function avisarPergunta(i) {
+    const k = state.draft.itens[i].perguntasIA.findIndex(x => respostaFraca(x.r)), tipo = respostaFraca(state.draft.itens[i].perguntasIA[k].r);
+    state.pqFalta = i + ":" + k; render();
+    const alvo = document.getElementById(`pq-${i}-${k}`); alvo?.scrollIntoView({ block: "center" }); alvo?.focus();
+    const m = document.getElementById("f-msg");
+    if (m) { m.textContent = tipo === "vazia" ? `Responda a pergunta ${k + 1} do Claude (destacada em vermelho).` : `Responda a pergunta ${k + 1} do Claude de forma descritiva, com pelo menos 3 palavras: "sim" ou "não" sozinhos não são aceitos.`; m.style.color = "var(--bad)"; }
+    toast(m?.textContent || "Responda as perguntas do Claude de forma descritiva.");
+  }
   function pendencias() {
     const out = [];
     for (const insp of state.inspecoes) insp.itens.forEach((it, idx) => { if (it.status === "NC" && !it.corrigido) out.push({ insp, it, idx }); });
@@ -1430,8 +1447,8 @@ td.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-s
         ${it.fotoMostraNC === false ? `<label class="check-line span3"><input type="checkbox" data-kc="fotoConfirmada" data-i="${i}" ${it.fotoConfirmada ? "checked" : ""}><span><b>Confirmo que a foto corresponde a esta não conformidade.</b> O Claude não identificou a irregularidade na imagem; troque a foto ou confirme.</span></label>` : ""}
         ${(it.pendencias || []).length ? `<div class="pend-box span3"><b>Pendências técnicas:</b> ${it.pendencias.map(esc).join("; ")}</div>` : ""}
         ${(it.perguntasIA || []).length ? `<div class="field span3 perguntas"><span class="label">Perguntas do Claude para completar o plano</span>
-          <span class="hint">Se não souber ou a pergunta não se aplicar, escreva "não se aplica" ou "não sei". As perguntas são para melhorar o plano; dá para salvar sem elas.</span>
-          ${it.perguntasIA.map((x, k) => `<label class="field ${state.pqFalta === i + ":" + k ? "falta" : ""}"><span>${esc(x.q)}</span><input id="pq-${i}-${k}" data-pq="${i}:${k}" value="${esc(x.r)}" placeholder="Sua resposta"></label>`).join("")}
+          <span class="hint">No máximo ${MAX_PERG} perguntas por não conformidade. Responda todas de forma descritiva: "sim" ou "não" sozinhos não são aceitos. Se não se aplicar, explique por quê.</span>
+          ${it.perguntasIA.map((x, k) => `<label class="field ${state.pqFalta === i + ":" + k ? "falta" : ""}"><span>${k + 1}. ${esc(x.q)}</span><textarea id="pq-${i}-${k}" data-pq="${i}:${k}" rows="2" placeholder="Descreva a resposta (ex.: o que foi observado, onde, quantos, por quê)">${esc(x.r)}</textarea></label>`).join("")}
           ${sample ? `<div><button type="button" class="btn small primary" data-act="ai-run" data-i="${i}">Responder e atualizar plano</button></div>` : ""}</div>` : ""}
         <label class="field span3"><span class="label">Descrição técnica da não conformidade *</span><textarea id="nc-obs-${i}" data-k="obs" data-i="${i}" placeholder="Constatado que… (local, equipamento, irregularidade, condição de risco e consequência potencial)">${esc(it.obs)}</textarea></label>
         <label class="check-line span3"><input type="checkbox" id="nc-val-${i}" data-kc="descValidada" data-i="${i}" ${it.descValidada ? "checked" : ""}><span>Revisei e valido a descrição técnica *</span></label>
@@ -1547,7 +1564,7 @@ Tarefas:
 3. enquadramento: NR e item (ex.: "NR-12, item 12.5.1"); normaConfirmada true só se tiver certeza do item.
 4. risco: classifique em um destes cinco níveis: "Crítico" (risco grave e iminente, exige intervenção imediata), "Alto", "Médio", "Baixo" ou "Insignificante", considerando severidade potencial, probabilidade, frequência de exposição, número de pessoas expostas, condição de operação, controles existentes e possibilidade de agravamento. riscoJustificativa: uma frase com esses fatores.
 5. acoes: de 1 a 5 ações objetivas e executáveis, na ordem de execução, cada uma com tipo ("Imediata", "Provisória" ou "Definitiva"), criterioConclusao (como saber que foi executada) e criterioEficacia (como verificar que o risco foi controlado). Não numere o texto.
-6. ${(it.rodadasIA || 0) >= 2 ? "perguntas: devolva lista vazia; o TST já respondeu duas rodadas de perguntas. Complete a análise com o que foi informado e registre o que faltar em pendencias." : (it.perguntasIA || []).some(x => x.r?.trim()) ? "perguntas: se ainda faltar informação essencial, faça até 2 perguntas curtas. Não repita perguntas já respondidas. Se não faltar nada, devolva lista vazia." : "perguntas: faça de 2 a 3 perguntas curtas e objetivas ao TST, específicas desta foto e desta irregularidade, para completar a análise (ex.: se o equipamento está em uso, se existe outro dispositivo de proteção, se continua liberado para operação, quantos trabalhadores ficam expostos)."}
+6. ${MAX_PERG - (it.perguntasIA || []).length <= 0 ? "perguntas: devolva lista vazia; o limite de perguntas desta não conformidade já foi atingido. Complete a análise com as respostas do TST e registre o que faltar em pendencias." : (it.perguntasIA || []).length ? `perguntas: só se ainda faltar informação essencial, faça no máximo ${MAX_PERG - it.perguntasIA.length} pergunta(s) aberta(s), que exijam resposta descritiva (nunca perguntas de sim ou não). Não repita perguntas já feitas. Se não faltar nada, devolva lista vazia.` : "perguntas: faça no máximo 3 perguntas abertas, curtas e objetivas ao TST, que exijam resposta descritiva (nunca perguntas de sim ou não), específicas desta foto e desta irregularidade, para completar a análise (ex.: se o equipamento está em uso, se existe outro dispositivo de proteção, se continua liberado para operação, quantos trabalhadores ficam expostos)."}
 7. pendencias: liste informações técnicas essenciais que continuam faltando (lista vazia se nada faltar).
 
 Responda só com JSON neste formato:
@@ -1568,10 +1585,9 @@ Responda só com JSON neste formato:
       if (r.riscoJustificativa) cur.riscoJust = String(r.riscoJustificativa);
       aplicarPrazos(cur, d.data || today());
       cur.pendencias = Array.isArray(r.pendencias) ? r.pendencias.map(String).filter(x => x.trim()).slice(0, 5) : [];
-      const respondidas = (cur.perguntasIA || []).filter(x => x.r?.trim());
-      if (respondidas.length) cur.rodadasIA = (cur.rodadasIA || 0) + 1;
-      const novas = (cur.rodadasIA || 0) >= 2 ? [] : Array.isArray(r.perguntas) ? r.perguntas.map(String).filter(q => q.trim() && !respondidas.some(x => x.q === q)).slice(0, respondidas.length ? 2 : 3) : [];
-      cur.perguntasIA = [...respondidas, ...novas.map(q => ({ q, r: "" }))];
+      const feitas = cur.perguntasIA || [];
+      const novas = Array.isArray(r.perguntas) ? r.perguntas.map(String).filter(q => q.trim() && !feitas.some(x => x.q === q)).slice(0, Math.max(0, MAX_PERG - feitas.length)) : [];
+      cur.perguntasIA = [...feitas, ...novas.map(q => ({ q, r: "" }))];
       state.ai[i] = { status: "ok" }; salvarRascunho();
     } catch (e) {
       state.ai[i] = { status: "erro", msg: e?.code === "not_granted" ? "Você não autorizou o Claude nesta página. Preencha manualmente ou autorize e tente de novo."
@@ -1629,18 +1645,8 @@ Responda só com JSON neste formato:
       if (faltando >= 0) { fail(`Responda a pergunta "${d.itens[faltando].texto.slice(0, 50)}…"`); document.getElementById("item-" + faltando).scrollIntoView({ block: "center" }); return; }
       const exSem = d.itens.findIndex(i => i.extra && !i.texto?.trim());
       if (exSem >= 0) { fail("Escreva qual é a não conformidade apontada fora do checklist, ou remova o apontamento."); document.getElementById("ex-txt-" + exSem)?.focus(); return; }
-      const semResp = d.itens.findIndex(i => i.status === "NC" && (i.perguntasIA || []).some(x => !x.r?.trim()));
-      if (semResp >= 0) {
-        const k = d.itens[semResp].perguntasIA.findIndex(x => !x.r?.trim()), chave = semResp + ":" + k;
-        if (state.pqAvisada !== chave) {
-          state.pqAvisada = chave; state.pqFalta = chave; render();
-          const alvo = document.getElementById(`pq-${semResp}-${k}`); alvo?.scrollIntoView({ block: "center" }); alvo?.focus();
-          document.getElementById("f-msg").textContent = "Há uma pergunta do Claude sem resposta (destacada em vermelho). Responda e clique em Responder e atualizar plano, ou clique em Salvar inspeção de novo para salvar sem ela.";
-          document.getElementById("f-msg").style.color = "var(--bad)";
-          return;
-        }
-        d.itens.forEach(i => { if (i.status === "NC") (i.perguntasIA || []).forEach(x => { if (!x.r?.trim()) x.r = "Não respondida pelo TST"; }); });
-      }
+      const semResp = d.itens.findIndex(i => i.status === "NC" && (i.perguntasIA || []).some(x => respostaFraca(x.r)));
+      if (semResp >= 0) { avisarPergunta(semResp); return; }
       state.pqFalta = null;
       if (!(d.filial || "").trim()) return fail("Informe a filial.", "f-filial");
       const naSem = d.itens.findIndex(i => i.status === "NA" && !(i.naJust || "").trim());
@@ -2453,7 +2459,12 @@ ${i.observacoes ? `<p><b>Observações gerais:</b> ${esc(i.observacoes)}</p>` : 
       case "abrir": go("detalhe", { selected: el.dataset.id }); break;
       case "voltar": go("historico"); break;
       case "descartar": state.draft = null; state.ai = {}; salvarRascunho(true); render(); break;
-      case "ai-run": readHeader(); runAI(+el.dataset.i); break;
+      case "ai-run": {
+        readHeader(); const ii = +el.dataset.i;
+        // só no botão "Responder e atualizar plano": todas as perguntas precisam de resposta descritiva
+        if (el.closest(".perguntas") && (state.draft?.itens[ii]?.perguntasIA || []).some(x => respostaFraca(x.r))) { avisarPergunta(ii); break; }
+        runAI(ii); break;
+      }
       case "mon-f": state.monF = el.dataset.f; keepY(); break;
       case "mon-fin": case "mon-rep": {
         const ins = state.inspecoes.find(x => x.id === el.dataset.id); if (!ins) break;
