@@ -899,7 +899,12 @@ td.num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; white-s
     const tabSet = document.getElementById("tab-setores"); if (tabSet) tabSet.hidden = !state.isAdmin;
     if (state.view === "setores" && !state.isAdmin) state.view = "painel";
     const v = { painel: viewPainel, nova: viewNova, historico: viewHistorico, detalhe: viewDetalhe, setores: viewSetores, monitor: viewMonitor }[state.view] || viewPainel;
-    app.innerHTML = note + v();
+    // rascunho preso neste aparelho: aviso em todas as telas, com continuar e descartar
+    const rasc = state.view !== "nova" && !state.draft && state.canWrite ? lsGet(LS_DRAFT, null) : null;
+    const avisoRasc = rasc?.itens ? `<div class="panel" style="margin-bottom:16px;border-left:4px solid var(--warn, #e8b500)"><div class="panel-head"><h3>Inspeção não finalizada neste aparelho</h3><span class="label">${esc(rasc.setorNome || "Outro setor")}${rasc.data ? " · " + fmtDate(rasc.data) : ""}${rasc.salvoTs ? " · rascunho de " + new Date(rasc.salvoTs).toLocaleString("pt-BR") : ""}</span></div>
+      <p class="lead" style="margin:0 0 10px">Esta inspeção foi começada e ainda não foi salva no sistema. Por isso ela não aparece no Histórico, no Painel nem no Monitoramento. Ela existe só neste navegador. Clique em <b>Continuar e finalizar</b> para terminar e salvar, ou em <b>Descartar</b> para apagá-la.</p>
+      <div class="row-actions"><button class="btn primary" data-act="rasc-continuar">Continuar e finalizar</button><button class="btn ${state.rascConfirma ? "danger" : ""}" data-act="rasc-descartar">${state.rascConfirma ? "Confirmar: apagar este rascunho" : "Descartar"}</button></div></div>` : "";
+    app.innerHTML = note + avisoRasc + v();
     hydrateFotos();
     if (state.view === "nova") bindNova();
   }
@@ -2488,8 +2493,10 @@ ${i.observacoes ? `<p><b>Observações gerais:</b> ${esc(i.observacoes)}</p>` : 
       case "ocorr-del": { readHeader(); const i = +el.dataset.i; state.draft.itens.splice(i, 1);
         const ai = {}; for (const [k, v] of Object.entries(state.ai)) { const n = +k; if (n < i) ai[n] = v; else if (n > i) ai[n - 1] = v; } state.ai = ai; salvarRascunho(); keepY(); break; }
       case "foto-extra-del": { readHeader(); state.draft.itens[+el.dataset.i].fotosExtra.splice(+el.dataset.k, 1); salvarRascunho(); keepY(); break; }
-      case "rasc-continuar": { const r = lsGet(LS_DRAFT, null); if (r?.itens) { state.draft = r; delete state.draft.salvoTs; } render(); break; }
-      case "rasc-descartar": state.draft = null; salvarRascunho(true); render(); break;
+      case "rasc-continuar": { const r = lsGet(LS_DRAFT, null); state.rascConfirma = false; if (r?.itens) { state.draft = r; delete state.draft.salvoTs; } go("nova"); break; }
+      case "rasc-descartar":
+        if (state.view !== "nova" && !state.rascConfirma) { state.rascConfirma = true; render(); break; }
+        state.rascConfirma = false; state.draft = null; salvarRascunho(true); toast("Rascunho descartado"); render(); break;
       case "ac-add": { readHeader(); const it = state.draft.itens[+el.dataset.i]; if ((it.acoes || []).length >= 5) break; (it.acoes ||= []).push(novaAcao()); aplicarPrazos(it, state.draft.data || today()); keepY(); document.getElementById(`ac-${el.dataset.i}-${it.acoes.length - 1}-texto`)?.focus({ preventScroll: true }); break; }
       case "ac-del": readHeader(); state.draft.itens[+el.dataset.i].acoes.splice(+el.dataset.k, 1); salvarRascunho(); keepY(); break;
       case "sig-clear": { const campo = el.dataset.sig === "tst" ? "assinaturaTst" : "assinaturaLider"; state.draft[campo] = ""; state.draft[campo + "Ts"] = 0; const pad = document.querySelector(`canvas.sig-pad[data-sig="${el.dataset.sig || "lider"}"]`); pad?.getContext("2d").clearRect(0, 0, pad.width, pad.height); salvarRascunho(); break; }
